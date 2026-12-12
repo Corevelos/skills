@@ -1,0 +1,84 @@
+name: Sync Skills From Corevelos/Corevelos
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-skills-from-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Pull & Mirror skills/ from Corevelos/Corevelos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Corevelos/skills
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Checkout Upstream Corevelos/Corevelos
+        uses: actions/checkout@v4
+        with:
+          repository: Corevelos/Corevelos
+          ref: main
+          path: _upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: _upstream/.node-version
+
+      - name: Validate Upstream Canonical Skills
+        working-directory: _upstream
+        run: |
+          node scripts/check-oss-boundary.mjs
+          node scripts/validate-skills.mjs
+          node scripts/sync-skills.mjs --check
+
+      - name: Mirror skills/, LICENSE, and README.md
+        run: |
+          set -euo pipefail
+          UPSTREAM_SHA="$(git -C _upstream rev-parse --short=7 HEAD)"
+          rm -rf skills
+          cp -R _upstream/skills skills
+          cp _upstream/LICENSE LICENSE
+          cat > README.md <<'README_EOF'
+          # Corevelos Agent Skills
+
+          Official portable [Agent Skills](https://agentskills.io) for the [Corevelos](https://github.com/Corevelos/Corevelos) MicroVM sandbox and cloud PaaS platform.
+
+          ## Install
+
+          ```bash
+          npx skills add Corevelos/skills
+          ```
+
+          Or install via the Corevelos CLI:
+
+          ```bash
+          corevelos skills install
+          ```
+
+          This repository is automatically mirrored from [`Corevelos/Corevelos/skills`](https://github.com/Corevelos/Corevelos/tree/main/skills). Open issues and pull requests in `Corevelos/Corevelos`.
+          README_EOF
+          sed -i 's/^          //' README.md
+          rm -rf _upstream
+
+          git config user.name "corevelos-bot"
+          git config user.email "bot@corevelos.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Corevelos/skills is already up to date with Corevelos/Corevelos@${UPSTREAM_SHA}."
+            exit 0
+          fi
+          git commit -s -m "chore(skills): sync from Corevelos/Corevelos@${UPSTREAM_SHA}"
+          git push origin HEAD:main
